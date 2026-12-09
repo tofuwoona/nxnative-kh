@@ -48,8 +48,18 @@ if [ "$PREPARE_XCODE" = YES ]; then
 else DM_SCHEME_NAME=DmIOS; fi
 export DM_SCHEME_NAME
 for f in $MODS; do [ -f "$PATCHED/$f.patched.bin" ] && [ -f "$PATCHED/$f.fixups.tsv" ] || die "no rewritten module $PATCHED/$f (run dm/tools/patch_nso.py first)"; done
-python3 "$IOS_SOURCE/tools/check_kh2_direct_patch.py" "$GD/game.tsv" "$PKG" "$PATCHED" || die "wrong KH2 patched program; use the Program 3 modules"
+python3 "$IOS_SOURCE/tools/check_kh2_direct_patch.py" "$GD/game.tsv" "$PKG" "$PATCHED" || die "wrong KH patched program; use the selected Program 1/3 modules"
 [ -e "$ROMFS/$MARKER" ] || die "no RomFS at $ROMFS (missing $MARKER)"
+# Like upstream's DM_PROGRAMS sibling resolution, direct KH apps need the
+# collection launcher's actual Program 0 RomFS, not a duplicate of their own.
+# Never infer it from an NSP or silently substitute Program 1/3's RomFS.
+KH_PROGRAM0_ROMFS=''
+if [ "$GAME" = 010090C022978001 ] || [ "$GAME" = 010090C022978003 ]; then
+  KH_PROGRAM0_ROMFS=${DM_KH_PROGRAM0_ROMFS:-}
+  [ -n "$KH_PROGRAM0_ROMFS" ] && [ -f "$KH_PROGRAM0_ROMFS/SettingMenu.hed" ] && [ -f "$KH_PROGRAM0_ROMFS/SettingMenu.pkg" ] && [ -f "$KH_PROGRAM0_ROMFS/Mare.pkg" ] ||
+    die "KH direct app requires DM_KH_PROGRAM0_ROMFS with Program 0 SettingMenu.hed, SettingMenu.pkg and Mare.pkg"
+  [ "$(cd "$KH_PROGRAM0_ROMFS" && pwd -P)" != "$(cd "$ROMFS" && pwd -P)" ] || die "Program 0 RomFS must differ from the direct program RomFS"
+fi
 V=$(sed -n 's/^#define DMSH_CHAIN "\(.*\)"/\1/p' "$DM/gfx/nvn/dmsh_chain.h")   # the chain version the host is compiled with, one for every game
 # A Vulkan game (Hades): the shaders are the game's SPIR-V, translated by dm/gfx/tools/vk_shaders.py into $MSL_IOS/vk; an OpenGL game (Digimon Story Cyber Sleuth): its GLSL, translated by
 # dm/gfx/tools/gl_shaders.py into $MSL_IOS/gl; neither has NVN chain libraries. GFXAPI=nvn / vulkan / gl says which (the NSP script passes what main imports); without it, the shader
@@ -113,7 +123,7 @@ if [ "$PREPARE_XCODE" = YES ] && [ -n "${DM_ENTITLEMENTS-default}" ]; then
   t "entitlements: $(plutil -convert json -o - Gen/DmIOS.entitlements)"
 fi
 xcodegen generate -q > /dev/null || die "xcodegen"
-python3 tools/gen_resources.py "$IOS" "$ROMFS" "$MARKER" "$MSL_IOS/$MSLDIR" "$MSLDIR" "$AOC" "$XCODE_DD" "$DM/gfx/nvn/dmsh_chain.h" || die "generate Xcode resource paths"
+python3 tools/gen_resources.py "$IOS" "$ROMFS" "$MARKER" "$MSL_IOS/$MSLDIR" "$MSLDIR" "$AOC" "$XCODE_DD" "$DM/gfx/nvn/dmsh_chain.h" "$KH_PROGRAM0_ROMFS" || die "generate Xcode resource paths"
 if [ "$PREPARE_XCODE" = YES ]; then
   t "Xcode project: $IOS/DmIOS.xcodeproj"
   t "Xcode derived data: $XCODE_DD"
@@ -139,6 +149,7 @@ rm -rf "$APP/msl" "$O/Payload" "$O/out.ipa"   # (the last two: what the copy-and
 P=Payload/DmIOS.app; MAPS=("$P=$APP" "$P/msl/$MSLDIR=$MSL_IOS/$MSLDIR")
 if [ -n "$AOC" ] && [ -d "$AOC" ]; then MAPS+=("$P/aoc=$AOC"); t "add-on content: $(ls "$AOC" | tr '\n' ' ')"; fi
 MAPS+=("$P/romfs=$ROMFS")
+if [ -n "$KH_PROGRAM0_ROMFS" ]; then MAPS+=("$P/romfs_program0=$KH_PROGRAM0_ROMFS"); fi
 t "pack IPA (already-compressed game files stored, everything else deflated)"
-python3 tools/pack_ipa.py "$OUT_IPA" --store "$(gp zip_store)" --skip $P/_CodeSignature --skip $P/embedded.mobileprovision --skip $P/msl --skip $P/aoc --skip $P/romfs "${MAPS[@]}" || die "pack_ipa"
+python3 tools/pack_ipa.py "$OUT_IPA" --store "$(gp zip_store)" --skip $P/_CodeSignature --skip $P/embedded.mobileprovision --skip $P/msl --skip $P/aoc --skip $P/romfs --skip $P/romfs_program0 "${MAPS[@]}" || die "pack_ipa"
 t "done: $OUT_IPA ($(du -h "$OUT_IPA" | cut -f1))"

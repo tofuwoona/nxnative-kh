@@ -55,6 +55,16 @@ int main(void) {
     CHECK(read_fs("rom:/data/same", got, sizeof got) && !strcmp(got, "overlay"), "the overlay file wins"); CHECK(read_fs("rom:/data/base", got, sizeof got) && !strcmp(got, "only-base"), "falls back to the base when the overlay lacks the file");
     uint64_t rh; CHECK(h_fs_OpenFile(&rh, "rom:/data/same", MODE_WRITE) == RES_FAIL, "the two-layer mount refuses writes");
     g_nmnt = 0;
+#if DM_GAME_PROGRAM_ID == 0x010090C022978001ull || DM_GAME_PROGRAM_ID == 0x010090C022978003ull
+    char program0[1100]; snprintf(program0, sizeof program0, "%s/parent", root);
+    mkdir(program0, 0755); snprintf(fn, sizeof fn, "%s/SettingMenu.pkg", program0); put(fn, "parent-data");
+    unsetenv("DM_ROMFS_OVERLAY"); unsetenv("DM_ROMFS_0");
+    CHECK(h_fs_MountRomIndex("rom0", 0, NULL, 0) != RES_OK, "KH direct program refuses missing Program 0 RomFS instead of mounting its own");
+    setenv("DM_ROMFS_0", program0, 1);
+    CHECK(h_fs_MountRomIndex("rom0", 0, NULL, 0) == RES_OK, "KH direct program mounts the supplied Program 0 RomFS");
+    CHECK(read_fs("rom0:/SettingMenu.pkg", got, sizeof got) && !strcmp(got, "parent-data"), "rom0 reads Program 0 data rather than direct-program data");
+    unsetenv("DM_ROMFS_0"); g_nmnt = 0;
+#endif
     snprintf(save, sizeof save, "%s/save", root); snprintf(work, sizeof work, "%s.work", save);
     mkdir(save, 0755); snprintf(p, sizeof p, "%s/a", save); put(p, "old");
     setenv("DM_SAVE", save, 1); setenv("DM_TEST_FS_FAIL", "write:5:28", 1);   // the 5th save write fails, errno 28 = ENOSPC

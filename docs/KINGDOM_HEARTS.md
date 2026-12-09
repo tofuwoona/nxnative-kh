@@ -28,7 +28,7 @@ For the registered base-game profiles, the KH2 module list is `main subsdk1 sdk`
 - Use a Mac with Xcode and an iPhoneOS SDK providing Metal 4, plus XcodeGen. The iOS target is 26.0. Physical-device, BC-texture and iPad limitations still apply; a simulator build is not the validated target.
 - Upstream's tool installation uses Homebrew packages `xcodegen`, `zstd`, `spirv-cross`, `glslang` and `dotnet-sdk`, and Python packages `lz4`, `capstone` and `fonttools` (plus `backports.zstd` on Python before 3.14). See [upstream setup](https://github.com/seedds/nxnative#pack-an-ipa); its multi-game compatibility claims do not apply to this fork.
 - Supply your own lawfully obtained native Switch collection package and keys. Keep all proprietary inputs and outputs outside Git.
-- Separately extract the chosen program, rewrite **its** modules, stage its RomFS and prepare its iOS Vulkan shader library. KH1 also needs the collection's shared `SettingMenu.hed` and `SettingMenu.pkg` data in the staged layout. The checked-in direct profiles do not automate this staging.
+- Separately extract the chosen program, rewrite **its** modules, stage its RomFS and prepare its iOS Vulkan shader library. Both direct apps must also bundle the **separate Program 0 RomFS** with `Mare.pkg`, `SettingMenu.hed` and `SettingMenu.pkg`; the build now rejects missing Program 0 input. The checked-in direct profiles do not automate extraction or shader generation.
 - The [inherited NSP pipeline](../scripts/build_ipa_from_nsp.py) targets the collection profile; it does **not** select Program 1/3 or reproduce the tested direct apps automatically. Generic pipeline success is not a KH gameplay test.
 - KH2's opt-in [color-processing shader experiment](../dm/games/010090C022978000/build_color_experiment.py) is a separate, input-hash-gated step, not an automatic feature of the general [Vulkan shader compiler](../dm/gfx/tools/vk_shaders.py). Do not assume a fresh generic shader build includes the same optimization as a previously tested app.
 
@@ -45,6 +45,7 @@ GAME=010090C022978003 \
 W="/path/to/kh2-work" \
 PATCHED="/path/to/kh2-program3-patched" \
 ROMFS="/path/to/kh2-staged-romfs" \
+DM_KH_PROGRAM0_ROMFS="/path/to/collection-program0-romfs" \
 MSL_IOS="/path/to/kh2-ios-shaders" \
 DM_ICON="/path/to/your-own-game-icon.png" \
 DM_DISPLAY_NAME="KH2 Direct" \
@@ -56,8 +57,9 @@ bash dm/ios/tools/build_ipa.sh --prepare-xcode
 
 Required inputs include:
 
-- `PATCHED`: each profile module's `.patched.bin` and rewriter tables. The [KH2 guard](../dm/ios/tools/check_kh2_direct_patch.py) compares `main.fixups.tsv`'s build ID with the selected profile and rejects collection-launcher modules. Do not bypass it.
+- `PATCHED`: each profile module's `.patched.bin` and rewriter tables. The [KH1/KH2 guard](../dm/ios/tools/check_kh2_direct_patch.py) compares `main.fixups.tsv`'s build ID with the selected profile and rejects collection-launcher modules. Do not bypass it.
 - `ROMFS`: the staged game files, including `kh2_fifth.pkg`.
+- `DM_KH_PROGRAM0_ROMFS`: the distinct, complete Program 0 RomFS directory, including `Mare.pkg`, `SettingMenu.hed` and `SettingMenu.pkg`. The project stage copies it to `<App>/romfs_program0`; the unsigned IPA packs the same tree. Direct KH1/KH2 boot sets `DM_ROMFS_0` to that bundle path and refuses to start if the three markers are absent. Supplying the selected program's own RomFS in its place is rejected. This is a packaging guard, **not** proof of gameplay on the iPad.
 - `MSL_IOS`: the **parent** directory containing `vk/vk_shaders.metallib`, not the `vk` directory itself.
 - Control metadata: a valid `control.nacp` beside the RomFS or at `$W/data/v0/control.nacp`, used for language discovery and app metadata. A missing/truncated file can silently remove language choices; setting a display name is not a replacement for valid language metadata.
 - `DM_ICON`: an existing, locally supplied game icon; direct KH2 packaging refuses a missing icon. Do not add game artwork to Git.

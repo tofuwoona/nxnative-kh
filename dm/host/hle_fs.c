@@ -412,12 +412,20 @@ static Result mount_rom_from_env(const char *name, const char *key, void *cache,
 HLE_FORCE("_ZN2nn2fs8MountRomEPKcPvm", "fsp-srv; rom → the current program's host RomFS directory", Result, h_fs_MountRom, const char *name, void *cache, size_t sz) {
     return mount_rom_from_env(name, "DM_ROMFS", cache, sz);
 }
-// MountRom's program-index overload selects that program's separate RomFS (the KH collection's Program 1 mounts Program 0's SettingMenu.hed as rom0:).
-// DM_ROMFS_<index> overrides the current program's DM_ROMFS path; an unset index falls back to DM_ROMFS for single-program titles and Program 0.
-HLE_FORCE("_ZN2nn2fs8MountRomEPKciPvm", "RomFS program-index overload → DM_ROMFS_<index>, falling back to the current program's DM_ROMFS", Result, h_fs_MountRomIndex, const char *name, int index, void *cache, size_t sz) {
+// MountRom's program-index overload selects that program's separate RomFS. KH1/KH2
+// require Program 0's SettingMenu data: silently falling back to their own RomFS
+// makes the direct app look packaged correctly, then crash in the SDK.
+HLE_FORCE("_ZN2nn2fs8MountRomEPKciPvm", "RomFS program-index overload → DM_ROMFS_<index>", Result, h_fs_MountRomIndex, const char *name, int index, void *cache, size_t sz) {
+    if (index < 0) return RES_FAIL;
     char key[40]; snprintf(key, sizeof key, "DM_ROMFS_%d", index);
     const char *dir = getenv(key);
-    if (!dir || !*dir) return h_fs_MountRom(name, cache, sz);
+    if (!dir || !*dir) {
+        if (index == 0 && (DM_GAME_PROGRAM_ID == 0x010090C022978001ull || DM_GAME_PROGRAM_ID == 0x010090C022978003ull)) {
+            LOG("[RED] fs::MountRom(%s, 0): KH direct app needs Program 0 RomFS (DM_ROMFS_0)", name);
+            return RES_FAIL;
+        }
+        return h_fs_MountRom(name, cache, sz);
+    }
     if (g_flag.fs) LOG("fs MountRom program index %d: %s → %s", index, name, dir);
     return mount_rom_from_env(name, key, cache, sz);
 }

@@ -25,10 +25,12 @@ def workspace_settings(workspace, derived):
 
 
 def main():
-    ios, romfs, marker, shaders, msldir, aoc, derived, chain_h = sys.argv[1:]
+    ios, romfs, marker, shaders, msldir, aoc, derived, chain_h, *extra = sys.argv[1:]
+    program0 = extra[0] if extra else ''  # older project-generation callers have no sibling RomFS
     ios = Path(ios)
     paths = {
         'DM_RESOURCE_ROMFS': str(Path(romfs).resolve()),
+        'DM_RESOURCE_PROGRAM0_ROMFS': str(Path(program0).resolve()) if program0 else '',
         'DM_RESOURCE_MARKER': marker,
         'DM_RESOURCE_SHADERS': str(Path(shaders).resolve()),
         'DM_RESOURCE_MSLDIR': msldir,

@@ -11,6 +11,11 @@ APP="${TARGET_BUILD_DIR:?}/${UNLOCALIZED_RESOURCES_FOLDER_PATH:?}"
 case "$APP" in /*.app) ;; *) die "Unexpected app resource destination: $APP";; esac
 # Validate every source before copying or removing anything (the external drive may be disconnected).
 [ -e "$DM_RESOURCE_ROMFS/$DM_RESOURCE_MARKER" ] || die "Game files unavailable: $DM_RESOURCE_ROMFS/$DM_RESOURCE_MARKER"
+if [ -n "$DM_RESOURCE_PROGRAM0_ROMFS" ]; then
+    for marker in Mare.pkg SettingMenu.hed SettingMenu.pkg; do
+        [ -f "$DM_RESOURCE_PROGRAM0_ROMFS/$marker" ] || die "Program 0 RomFS unavailable: $DM_RESOURCE_PROGRAM0_ROMFS/$marker"
+    done
+fi
 [ -d "$DM_RESOURCE_SHADERS" ] || die "Shader libraries unavailable: $DM_RESOURCE_SHADERS"
 [ -z "$DM_RESOURCE_AOC" ] || [ -d "$DM_RESOURCE_AOC" ] || die "Add-on content unavailable: $DM_RESOURCE_AOC"
 # The host is compiled from the repository's current sources and loads only msl/b-<its chain version>: after a chain change (a pull, dmsh_chain.py --header) the prepared shaders are another chain's
@@ -22,6 +27,12 @@ esac
 echo 'Copy game resources (the first build copies the complete game; later builds sync changes)'
 mkdir -p "$APP/romfs" "$APP/msl/$DM_RESOURCE_MSLDIR"
 /usr/bin/rsync -a --delete -- "$DM_RESOURCE_ROMFS/" "$APP/romfs/"
+if [ -n "$DM_RESOURCE_PROGRAM0_ROMFS" ]; then
+    mkdir -p "$APP/romfs_program0"
+    /usr/bin/rsync -a --delete -- "$DM_RESOURCE_PROGRAM0_ROMFS/" "$APP/romfs_program0/"
+else
+    rm -rf "$APP/romfs_program0"
+fi
 /usr/bin/rsync -a --delete -- "$DM_RESOURCE_SHADERS/" "$APP/msl/$DM_RESOURCE_MSLDIR/"
 for old in "$APP/msl/"*; do
     [ "$old" = "$APP/msl/$DM_RESOURCE_MSLDIR" ] || rm -rf "$old"

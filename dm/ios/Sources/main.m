@@ -90,6 +90,16 @@ static int boot_env(void) {
     if (!romfs) { fprintf(stderr, "boot: game files not found (<App>/romfs or Documents/romfs)\n"); return 0; }
     fprintf(stderr, "boot: game files %s\n", romfs.fileSystemRepresentation);
     setenv("DM_ROMFS", romfs.fileSystemRepresentation, 0);
+    if (DM_GAME_PROGRAM_ID == 0x010090C022978001ull || DM_GAME_PROGRAM_ID == 0x010090C022978003ull) {
+        NSString *program0 = [res stringByAppendingPathComponent:@"romfs_program0"];
+        for (NSString *marker in @[@"Mare.pkg", @"SettingMenu.hed", @"SettingMenu.pkg"]) {
+            if (![fm fileExistsAtPath:[program0 stringByAppendingPathComponent:marker]]) {
+                fprintf(stderr, "[RED] boot: KH direct app requires bundled Program 0 RomFS (%s missing)\n", marker.UTF8String);
+                return 0;
+            }
+        }
+        setenv("DM_ROMFS_0", program0.fileSystemRepresentation, 1);
+    }
     setenv("DM_SAVE", [doc stringByAppendingPathComponent:@"save"].fileSystemRepresentation, 0);
     setenv("DM_TEMP", [doc stringByAppendingPathComponent:@"temp"].fileSystemRepresentation, 0);
     NSString *dm = [res stringByAppendingPathComponent:@"dm"];

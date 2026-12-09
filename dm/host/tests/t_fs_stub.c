@@ -12,3 +12,6 @@ int dm_guest_as_contains(uintptr_t a) { (void)a; return 0; }
 // main's imports (loader.c) and the MiiModel stand-in (hle_mii.c): no main module, no system data
 int dm_main_imports(const char *prefix) { (void)prefix; return 0; }
 int dm_mii_standin(const char *dir) { (void)dir; return 0; }
+// FS tests that do not inspect input-to-save timing need an empty transition.
+// t_fs.c supplies its own strong clock-backed input hook for timing checks.
+__attribute__((weak)) uint64_t dm_input_last_event_ns(void) { return 0; }

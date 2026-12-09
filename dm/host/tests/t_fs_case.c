@@ -16,6 +16,7 @@ static int fake_setxattr(const char *p, const char *name, const void *v, size_t 
 struct dm_flags g_flag; uint64_t g_t0_ns;
 uint64_t now_ns(void) { return 0; }
 void dm_guest_write_prepare(void *a, size_t n) { (void)a; (void)n; }
+uint64_t dm_input_last_event_ns(void) { return 0; } // no controller transitions in path-case fixture
 static int checks, fails;
 #define CHECK(c, text) do { checks++; int ok = !!(c); fails += !ok; printf("%s %s\n", ok ? "✓" : "✗", text); } while (0)
 static int content(const char *path, const char *want) {
