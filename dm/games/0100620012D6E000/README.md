@@ -12,8 +12,9 @@ Brought up on the Mac: the title, Solo, enrolling a new student (birthday, profe
 | `op_mode handheld` | `game.tsv` | handheld, the game reads the touch screen (menus, every activity, Party's two-player touch battles); docked it does not |
 | `perf_mode boost` | `game.tsv` | handheld Normal draws 1280x720, handheld with Boost 1920x1080 (the window crop goes from 1280x720 to 1920x1080 once the game sees Boost) |
 | 4 GB layout: `mem_reserve 0x100000000`, `mem_alias 0x10000000`, `mem_stack 0x10000000`, `app_pool 0xCD500000` | `game.tsv` | a 3328 MB heap region: `SetHeapSize` asks for 3.14 GB |
+| `depth_mode zero` | `game.tsv` | the game sets the near = 0 depth mode, so the pipeline bases made before it runs (the NSP script's Mac prebuild, and a [pipeline archive made offline](../../../docs/development.md#the-pipeline-archive-made-offline) for the iPhone when one is built with `DM_PSO_GPUS`) take its vertex shaders' `main0_z` entries (the host itself follows the mode the game sets) |
 
-No `patches.py`, and `dm/tools/sdk_patches.py` has no cut for its `sdk` build (`2d369d9999e3e10e665106f840ffff9b`).
+No `patches.py`. Its shared `sdk` build (`2d369d9999e3e10e665106f840ffff9b`) now has the node-area cut needed by [Pokémon Brilliant Diamond](../0100000011D90000/README.md); this game uses the heap path and does not need it.
 
 ## Memory
 
@@ -26,12 +27,12 @@ No `patches.py`, and `dm/tools/sdk_patches.py` has no cut for its `sdk` build (`
 - 2,125 shaders (955 vertex, 1,153 pixel, 12 geometry, 5 compute). The window origin is lower left, depth mode near = 0, the swapchain 1920x1080 RGBA8 sRGB (format 0x38; cropped to 1280x720 in handheld Normal), present interval 1 at 60 fps. Everything drew right at the first frame with shaders; no texture or pool key was needed.
 - **Not done: Bezel's line renderer.** Its 12 geometry shaders (`_BezelSystemResources/line/shader/line.bfsha`) take a line strip with adjacency (primitive type 11) and emit up to 12 vertices per segment as triangle strips: thick lines with joins and caps (28 emit sites). Metal has no geometry stage, so they do not build (`unknown main0_out`) and their draws are skipped (`[RED] primitive type 11 not implemented`). From the main menu on, every frame draws one such line (width 10 in its uniform block) into the top-left 512x512 of the frame and copies that region into a texture, so the main menu's chart loses its outlines.
 - **Not done: ten pixel shaders pick their texture at run time** (Ryujinx's fallback arrays, `fp_t2d_cb0_40000000`): six in `03GamePerception.bnbshpk`, two PBR, two in `main`. In `e10f24835bbaa5f6` the handle is c3 +0x130 or c12 +0x1d0 of the game's own uniform buffers, chosen by a flag in c12, packed as texture ID | sampler ID << 20. `tex_dyn_slots` covers only handles from the driver's c2 tables, so these do not load and their draws are skipped. Resolving them needs the translator to report such a choice of two uniform-buffer handles, a chain change for every profile. None of the activities checked uses them.
-- **Conditional rendering:** the engine calls `SetRenderEnableConditional`; it is drawn unconditionally (the profile has no `render_cond`), and no screen played looked wrong.
+- **Conditional rendering:** the engine calls `SetRenderEnableConditional`; drawn unconditionally, no screen played looked wrong; the host now evaluates it for every game, not checked on this game since.
 
 ## Audio
 
 - Its `AudioRenderSystem::Update` lock is `SdkMutexType::Lock` at +0x1d8 (SDK 10.4–11.4); `update_lock` (`hle_audren.c`) was checked with sound on it ([The renderer's update lock](../../../docs/reference/audio.md#the-renderers-update-lock-update_lock)).
-- **Resolved:** when queued catch-up frames still signalled the renderer event, every frame of this game became a catch-up frame (about 38,000 catch-up renders instead of 37). A queued frame no longer signals the event ([A sound driver that never waits on the renderer event](../../../docs/reference/audio.md#a-sound-driver-that-never-waits-on-the-renderer-event)).
+- **Resolved:** when the former catch-up queue signalled the renderer event on queued frames, every frame of this game became a catch-up frame (about 38,000 catch-up renders instead of 37). The catch-up queue was later removed in favour of clearing the renderer event on `Update` ([A sound driver that never waits on the renderer event](../../../docs/reference/audio.md#a-sound-driver-that-never-waits-on-the-renderer-event)).
 
 ## Movies
 

@@ -4,14 +4,21 @@ void front_save_failed(int err) { g_nfail++; g_lasterr = err; }
 
 // the loader's module table (dm.h): the unit test has no modules, so the table is empty
 #include "../dm.h"
-module_t g_mod[MAX_MOD];
+#include "kh_game_multi_stub.h"
+module_t *g_mod;
 int g_nmod;
+// the loader's symbol lookup (loader.c): no modules, so no SDK, unless a test sets its own lookup
+void *(*t_guest_sym)(const char *);
+void *guest_sym(const char *name) { return t_guest_sym ? t_guest_sym(name) : NULL; }
 // the guest address space (hle_svc.c): the unit test has none, so every stack is a host stack and the big-stack takeovers run on it directly (hle_bigstack.c)
 #include <stdint.h>
 int dm_guest_as_contains(uintptr_t a) { (void)a; return 0; }
-// main's imports (loader.c) and the MiiModel stand-in (hle_mii.c): no main module, no system data
-int dm_main_imports(const char *prefix) { (void)prefix; return 0; }
+// main's imports (loader.c) and the MiiModel stand-in (hle_mii.c): no main module, no system data (tests may hook t_game_imports)
+int (*t_game_imports)(const char *);
+int dm_game_imports(const char *prefix) { return t_game_imports ? t_game_imports(prefix) : 0; }
 int dm_mii_standin(const char *dir) { (void)dir; return 0; }
 // FS tests that do not inspect input-to-save timing need an empty transition.
 // t_fs.c supplies its own strong clock-backed input hook for timing checks.
 __attribute__((weak)) uint64_t dm_input_last_event_ns(void) { return 0; }
+// the guest scheduler (hle_thread.c): no guest threads, so no handoff to leave
+void dm_thread_service_request(void) {}

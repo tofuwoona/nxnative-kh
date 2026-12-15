@@ -48,7 +48,8 @@ def main():
         (patched / f'{name}.patched.bin').write_bytes(bytes(0x10000))
         fixups = patched / f'{name}.fixups.tsv'
         fixups.write_text('# TEXT_END 0x4000\n# PATCH_OFF 0xc000\n'
-                          '# KEY_PAGE_OFF 0x8000\n# KEY_PAGE_SIZE 0x4000\n')
+                          '# KEY_PAGE_OFF 0x8000\n# KEY_PAGE_SIZE 0x4000\n'
+                          '# ALIAS_CUT\t0x100\t1f2003d5\t00000000\n')
         shutil.copyfile(fixups, tables / fixups.name)
 
     env = dict(os.environ, GAME=profile.id, DM_GAME=profile.id,
@@ -74,6 +75,17 @@ def main():
     marker = 'ci-fixture.txt'
     (romfs / marker).write_text('Synthetic CI resource; no game data.\n')
     (shaders / marker).write_text('Synthetic CI resource; no shader library.\n')
+    sibling = None
+    if profile.id in ('010090C022978001', '010090C022978003'):
+        # Exercise the KH fail-closed Program 0 contract without copying game data.
+        parent = root / 'synthetic-program0'
+        parent.mkdir()
+        for name in ('Mare.pkg', 'SettingMenu.hed', 'SettingMenu.pkg'):
+            (parent / name).write_text('Synthetic CI parent resource; no game data.\n')
+        siblings = root / 'romfs_programs'
+        siblings.mkdir()
+        sibling = siblings / '0.img'
+        run(sys.executable, REPO / 'dm/tools/romfs_image.py', parent, sibling)
     chain_h = REPO / 'dm/gfx/nvn/dmsh_chain.h'
     chain = next(line.split('"')[1] for line in chain_h.read_text().splitlines()
                  if line.startswith('#define DMSH_CHAIN "'))
@@ -92,8 +104,10 @@ def main():
     executable = app / info['CFBundleExecutable']
     if not executable.is_file():
         raise RuntimeError(f'No linked executable: {executable}')
-    for source, packed in ((romfs / marker, app / 'romfs' / marker),
-                           (shaders / marker, app / 'msl' / f'b-{chain}' / marker)):
+    resources = [(romfs / marker, app / 'romfs' / marker),
+                 (shaders / marker, app / 'msl' / f'b-{chain}' / marker)]
+    if sibling: resources.append((sibling, app / 'romfs_programs/0.img'))
+    for source, packed in resources:
         if source.read_bytes() != packed.read_bytes():
             raise RuntimeError(f'Resource staging failed: {packed}')
     if (app / '_CodeSignature').exists() or (app / 'embedded.mobileprovision').exists():

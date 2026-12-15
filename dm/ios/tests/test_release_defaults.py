@@ -60,11 +60,13 @@ class PreparationDefaultsTests(unittest.TestCase):
                 shutil.copyfile(ROOT / 'dm/ios/tools' / name, tools / name)
             shutil.copyfile(ROOT / 'dm/ios/project.yml', ios / 'project.yml')
             shutil.copyfile(ROOT / 'dm/gfx/nvn/dmsh_chain.h', dm / 'gfx/nvn/dmsh_chain.h')
-            shutil.copyfile(ROOT / 'dm/tools/nacp.py', dm / 'tools/nacp.py')
-            (tools / 'gen_build.py').write_text('print("// fixture: no host build")\n')
+            for name in ('nacp.py', 'romfs.py', 'shader_lib.py'):
+                shutil.copyfile(ROOT / 'dm/tools' / name, dm / 'tools' / name)
+            (tools / 'gen_build.py').write_text(
+                'import pathlib, plistlib\npathlib.Path("Gen/Info.plist").write_bytes(plistlib.dumps({}))\nprint("// fixture: no host build")\n')
             (tools / 'gen_embed.py').write_text('print("")\n')
-            (dm / 'tools/make_ext_font.py').write_text(
-                'import pathlib, sys\npathlib.Path(sys.argv[1]).write_bytes(b"fixture font")\n')
+            (dm / 'tools/make_shared_fonts.py').write_text(
+                'import pathlib, sys\np = pathlib.Path(sys.argv[1]); p.mkdir(parents=True, exist_ok=True); (p / "fixture.ttf").write_bytes(b"font")\n')
             binaries = root / 'bin'
             binaries.mkdir()
             (binaries / 'python3').symlink_to(sys.executable)
@@ -91,6 +93,14 @@ class PreparationDefaultsTests(unittest.TestCase):
             marker = romfs / fields['romfs_marker']
             marker.parent.mkdir(parents=True, exist_ok=True)
             marker.touch()
+            parent = root / 'synthetic-program0'
+            parent.mkdir()
+            for name in ('Mare.pkg', 'SettingMenu.hed', 'SettingMenu.pkg'):
+                (parent / name).write_text('Synthetic test resource; no game bytes.\n')
+            sibling = root / 'romfs_programs/0.img'
+            sibling.parent.mkdir()
+            subprocess.run([sys.executable, str(ROOT / 'dm/tools/romfs_image.py'), str(parent), str(sibling)],
+                           check=True, capture_output=True)
             (shaders / 'vk/vk_shaders.metallib').write_bytes(b'fixture shader')
             font, icon = root / 'font.ttf', root / 'icon.ppm'
             font.write_bytes(b'fixture font')

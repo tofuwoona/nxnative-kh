@@ -32,6 +32,10 @@ def block(source, marker):
 
 
 def harness(source):
+    input_header = (ROOT / 'dm/host/dm_input.h').read_text()
+    buttons = input_header[input_header.index('enum {'):input_header.index('};') + 2]
+    buttons += '\n' + next(line for line in input_header.splitlines() if line.startswith('#define DM_BTN_SHAKE'))
+    buttons += '\n#define DM_STICK_MAX 32767\n'
     enum, = re.findall(r"enum \{ B_A = 0,.*?;", source)
     constants = source[source.index("static const CGFloat"):source.index("static const int k_btns")]
     # Ignore semicolons inside the layout comments when finding the declaration.
@@ -39,7 +43,7 @@ def harness(source):
     globals_ = source[source.index("static pthread_mutex_t g_mu"):
                       source.index("// ---- Shaking the phone ----")]
     names = source[source.index("static NSString *const names[B_N]"):
-                   source.index("        _swap = shape(_controls)")]
+                   source.index("        _menu = [DmMenuButton buttonWithType:")]
     layout = block(source, "for (int b = B_A; b <= B_Y; b++) { CGPoint c = [self facePos:b]")
     return r'''
 #import <Foundation/Foundation.h>
@@ -57,7 +61,7 @@ static void dm_input_set(uint64_t m, int32_t lx, int32_t ly, int32_t rx, int32_t
 static void dm_haptics_apple_controller(int slot, GCController *controller) {
     (void)slot; (void)controller;
 }
-''' + enum + '\n' + constants + '\n' + globals_ + r'''
+''' + buttons + '\n' + enum + '\n' + constants + '\n' + globals_ + r'''
 static CAShapeLayer *shape(CALayer *parent) {
     CAShapeLayer *layer = [CAShapeLayer layer]; [parent addSublayer:layer]; return layer;
 }
@@ -71,11 +75,14 @@ static CATextLayer *label(CALayer *parent, NSString *text) {
 @interface FaceHarness : NSObject {
 @public
     CAShapeLayer *_key[B_N]; CATextLayer *_label[B_N]; CALayer *_controls;
+    struct { BOOL separated; } _layout;
+    BOOL _swapFace;
 }
 @property CGPoint faceCenter;
 @property CGFloat u;
 - (CGFloat)faceGap;
 - (CGFloat)faceR;
+- (CGFloat)faceHitR;
 - (CGPoint)facePos:(int)b;
 - (uint64_t)faceAt:(CGPoint)p;
 - (void)createLabels;
@@ -83,9 +90,8 @@ static CATextLayer *label(CALayer *parent, NSString *text) {
 @end
 @implementation FaceHarness
 ''' + '\n'.join(block(source, marker) for marker in (
-        "- (CGFloat)faceGap", "- (CGFloat)faceR", "- (CGPoint)facePos:",
-        "- (uint64_t)faceAt:")) + '\n- (void)createLabels {\n_controls = [CALayer layer];\n' + names + '\n}\n- (void)layoutFaces { CGFloat u = self.u;\n' + layout + '\n}\n@end\n' + '\n'.join(block(source, marker) for marker in (
-        "static int32_t axis(", "static void read_pad(")) + r'''
+        "- (CGFloat)faceGap", "- (CGFloat)faceR", "- (CGFloat)faceHitR", "- (CGPoint)facePos:",
+        "- (uint64_t)faceAt:")) + '\n- (void)createLabels {\n_controls = [CALayer layer];\n' + names + '\n}\n- (void)layoutFaces { CGFloat u = self.u;\n' + layout + '\n}\n@end\n' + r'''
 static int failures;
 #define CHECK(expr, msg) do { if (!(expr)) { \
     fprintf(stderr, "FAIL profile=%llx swap=%d: %s\n", \
@@ -121,31 +127,15 @@ int main(void) { @autoreleasepool {
                 CHECK([view faceAt:expected[b]] == (1ull << b), "hit at expected center retains key identity");
                 // Each named button must publish its previous action, for both preferences.
                 g_touch_btn = [view faceAt:[view facePos:b]];
-                g_pad_btn = 0; g_shake_btn = 0; publish();
+                g_shake_btn = 0; g_kbd_btn = 0; publish();
                 CHECK(published == (1ull << (swap ? (b ^ 1) : b)), "same labeled key keeps downstream action");
             }
             CHECK([view faceAt:CGPointMake(c.x+4*gap,c.y)] == 0, "outside face keys");
         }
-        GCController *controller = [GCController controllerWithExtendedGamepad];
-        GCExtendedGamepad *pad = controller.extendedGamepad;
-        CHECK(pad != nil, "software physical controller available");
-        for (uint64_t bits = 0; bits < 16; bits++) {
-            // Apple positions: B=right/A, A=bottom/B, Y=top/X, X=left/Y.
-            [pad.buttonB setValue:(bits & 1) != 0]; [pad.buttonA setValue:(bits & 2) != 0];
-            [pad.buttonY setValue:(bits & 4) != 0]; [pad.buttonX setValue:(bits & 8) != 0];
-            g_touch_btn = 0; g_shake_btn = 1ull << 63;
-            read_pad(pad);
-            uint64_t physical = swap ? ((bits & 1) << 1) | ((bits & 2) >> 1) | (bits & 12) : bits;
-            CHECK(published == (physical | (1ull << 63)), "existing physical mapping unchanged");
-            for (uint64_t touch = 0; touch < 16; touch++) {
-                g_touch_btn = touch; read_pad(pad);
-                uint64_t expectedTouch = swap ? ((touch & 1) << 1) | ((touch & 2) >> 1)
-                                              | ((touch & 4) << 1) | ((touch & 8) >> 1) : touch;
-                CHECK(published == (physical | expectedTouch | (1ull << 63)), "merged input/preferences unchanged");
-            }
-        }
     }
-    printf("%s production face geometry/labels/hits/publish/physical profile=%llx\n",
+    // Physical-controller face swap is exercised separately by t_face_swap.c;
+    // upstream now publishes it through pad_report rather than this touch sink.
+    printf("%s production touch-face geometry/labels/hits/publish profile=%llx\n",
            failures ? "FAIL" : "PASS", (unsigned long long)DM_GAME_PROGRAM_ID);
     return failures ? 1 : 0;
 } }
@@ -165,7 +155,7 @@ class TouchFacePositions(unittest.TestCase):
                 with self.subTest(profile=profile):
                     binary = path / "faces"
                     subprocess.run(["xcrun", "--sdk", "macosx", "clang", "-fobjc-arc",
-                                    "-Wall", "-Wextra", "-Werror", "-Wno-unused-const-variable",
+                                    "-Wall", "-Wextra", "-Werror", "-Wno-unused-const-variable", "-Wno-unused-function",
                                     "-I" + str(ROOT / "dm/ios/Sources"),
                                     "-DDM_GAME_PROGRAM_ID=" + profile, str(obj),
                                     "-framework", "Foundation", "-framework", "QuartzCore",

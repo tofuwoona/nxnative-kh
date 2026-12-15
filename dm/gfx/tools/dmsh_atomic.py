@@ -1,57 +1,82 @@
-"""Source-owned MSL 2.3 atomic coordinate helper, after exact ABI validation.
+"""Image atomics run natively on the Metal texture (MSL 3.1 texture atomics).
 
-IR guards each original coordinate before ImageTexelPointer and remains valid
-SPIR-V. Only the known standalone compiler helper is replaced: shader calls,
-control flow and expressions are never matched or rewritten. Unknown backends
-fail closed rather than receiving a heuristic source transformation.
+SPIRV-Cross below MSL 3.1 emulates an image atomic with a raw device pointer
+beside the texture (<image>_atomic), indexed by the bound texture's width: a
+block-linear image is a deswizzled Metal copy whose pool memory has another
+layout, so those atomics went to a scratch buffer that nothing read, and a 3D
+image did not compile at all (an int3 subscript). Native texture atomics act on
+the texture every other access of the image uses, for buffer, 2D, 2D-array and
+3D images. The translator still guards each coordinate (IGN bounds) before the
+atomic.
+
+Every shader is written at MSL 3.2 (dmsh_chain.CROSS_MSL), so SPIRV-Cross always
+takes the native form. The emulation must never come back silently: check_msl
+fails the shader when SPIRV-Cross writes the pointer form anyway.
 """
 import re
 
-# The recognized upstream macro is the SPIRV-Cross emulation ABI (KhronosGroup,
-# Apache-2.0); the typed, layer-aware implementation below is source-owned.
-
-_XY_HELPER = '''#define spvImage2DAtomicCoord(tc, tex) (((((tex).get_width() + spvLinearTextureAlignment / 4 - 1) & ~(spvLinearTextureAlignment / 4 - 1)) * (tc).y) + (tc).x)'''
-_DEFAULT_ALIGNMENT = '''constant uint spvLinearTextureAlignment = is_function_constant_defined(spvLinearTextureAlignmentOverride) ? spvLinearTextureAlignmentOverride : 4;'''
-# Explicit overloads preserve the original image-coordinate domain. uint casts
-# are safe only because the IR guard dominates the atomic; use ulong for the
-# address arithmetic so separate array layers cannot wrap at 32-bit offsets.
-HELPERS = '''template<typename T, access A>
-inline ulong spvImage2DAtomicCoord(int2 tc, texture2d<T, A> tex)
-{
-    ulong alignment = ulong(spvLinearTextureAlignment) / 4;
-    ulong stride = (ulong(tex.get_width()) + alignment - 1) & ~(alignment - 1);
-    return stride * ulong(uint(tc.y)) + ulong(uint(tc.x));
-}
-template<typename T, access A>
-inline ulong spvImage2DAtomicCoord(int3 tc, texture2d_array<T, A> tex)
-{
-    ulong alignment = ulong(spvLinearTextureAlignment) / 4;
-    ulong stride = (ulong(tex.get_width()) + alignment - 1) & ~(alignment - 1);
-    ulong row = ulong(uint(tc.z)) * ulong(tex.get_height()) + ulong(uint(tc.y));
-    return stride * row + ulong(uint(tc.x));
-}'''
+_EMULATED = re.compile(r'\bspvImage2DAtomicCoord\b|device\s+atomic_u?int\s*\*\s*\w+_atomic\b')
 
 
-def _helper_line(line):
-    return re.match(r'^\s*#\s*define\s+spvImage2DAtomicCoord\b', line) is not None
+# 64-bit image atomics (after uncraftablexd's PRAGMATA bring-up, PR #1801). Ampere SURED.D.2D.MAX.U64 (PRAGMATA's visibility buffer: depth << 32 | ID, 336 compute
+# shaders) is a 64-bit unsigned max with no result. Metal has it as texture2d<ulong, access::read_write>::atomic_max / atomic_min (MSL 3.1, an RG32Uint texture made with
+# the shader-atomic usage, Apple GPU family 9: M3 / A17 Pro and later), with no fetch form and no other operation. SPIRV-Cross refuses every 64-bit atomic, so the translator
+# (CodeGen/Spirv GenerateImageAtomic) writes the operation on its rg32ui image as two 32-bit atomics of the same operation on the same texel, the low word then the high word,
+# inside the IGN bounds check. wide_atomics turns each such pair into the one 64-bit atomic and declares the image as ulong; the high word is the more significant half, as the
+# RG32Uint texel's R channel holds the low 32 bits (Metal's ulong view of RG32Uint, little-endian as the guest's 64-bit texel). The image may be bound only for that: any
+# other access of it (a read, a write, a lone 32-bit atomic) fails the shader rather than run on the wrong type
+_WIDE_DECL = re.compile(r'\b(texture(?:2d|2d_array|3d))<uint, access::read_write>(\s+)(\w+_rg32ui)\b')
+_WIDE_STMT = r'^([ \t]*)(?:uint _\d+ = )?([\w.]*?\b%s)\.atomic_fetch_(max|min)\((.*)\)(?:\.x)?;[ \t]*$'
+_WIDE_QUERY = r'\.get_(?:width|height|depth|array_size)\(\)'
 
 
-def validate_msl(source):
-    """Validate upstream emulation ABI without modifying it."""
-    if 'spvImage2DAtomicCoord' not in source:
-        return source  # buffer-image atomics have no 2D helper
-    compact = lambda s: re.sub(r'\s+', '', s)
-    helpers = [line for line in source.splitlines() if _helper_line(line)]
-    if len(helpers) != 1 or compact(helpers[0]) != compact(_XY_HELPER):
-        raise ValueError('image atomic emulation: unsupported SPIRV-Cross coordinate helper; rebuild with the reviewed MSL 2.3 compiler')
-    if compact(_DEFAULT_ALIGNMENT) not in compact(source):
-        raise ValueError('image atomic emulation: expected four-byte default linear-texture alignment')
+def _split_args(text):
+    """The top-level comma-separated arguments of a call's argument text"""
+    out, depth, cur = [], 0, ''
+    for ch in text:
+        depth += {'(': 1, '[': 1, ')': -1, ']': -1}.get(ch, 0)
+        if ch == ',' and depth == 0:
+            out.append(cur.strip()); cur = ''
+        else:
+            cur += ch
+    out.append(cur.strip())
+    return out
+
+
+def wide_atomics(source):
+    """The translator's 32-bit atomic pairs on rg32ui images as Metal's 64-bit texture atomics (see above); the source unchanged when there are none"""
+    if '_rg32ui' not in source:
+        return source
+    for m in list(_WIDE_DECL.finditer(source)):
+        name = m.group(3)
+        if not re.search(r'\b%s\.atomic_' % re.escape(name), source):
+            continue   # an rg32ui image the shader only reads or writes: not this case
+        lines = source.split('\n')
+        stmt = re.compile(_WIDE_STMT % re.escape(name))
+        out, i = [], 0
+        while i < len(lines):
+            a = stmt.match(lines[i])
+            if not a:
+                out.append(lines[i]); i += 1; continue
+            b = stmt.match(lines[i + 1]) if i + 1 < len(lines) else None
+            if not b or b.group(2) != a.group(2) or b.group(3) != a.group(3):
+                raise ValueError(f'{name}: a 32-bit atomic on a 64-bit image that is not the translator\'s low / high pair')
+            x, y = _split_args(a.group(4)), _split_args(b.group(4))
+            if len(x) < 2 or x[:-1] != y[:-1]:
+                raise ValueError(f'{name}: the two halves of a 64-bit atomic name different texels')
+            out.append(f'{a.group(1)}{a.group(2)}.atomic_{a.group(3)}({", ".join(x[:-1])}, ulong4(as_type<ulong>(uint2({x[-1]}, {y[-1]}))));')
+            i += 2
+        source = '\n'.join(out)
+        left = re.sub(r'\b%s(?:%s|\.atomic_(?:max|min)\()' % (re.escape(name), _WIDE_QUERY), '', source)
+        uses = len(re.findall(r'\b%s\b' % re.escape(name), left))
+        if uses != 1:   # the declaration alone
+            raise ValueError(f'{name}: {uses - 1} accesses of a 64-bit atomic image besides its atomics and size queries')
+        source = re.sub(r'\b(texture(?:2d|2d_array|3d))<uint, access::read_write>(\s+%s)\b' % re.escape(name), r'\1<ulong, access::read_write>\2', source)
     return source
 
 
-def lower_msl(source):
-    validate_msl(source)
-    # The exact definition was checked above. No shader-specific source enters
-    # this module and no expression/call-site rewrite is permitted here.
-    return '\n'.join(HELPERS if _helper_line(line) else line
-                     for line in source.split('\n'))
+def check_msl(source):
+    """Fail closed on SPIRV-Cross's pointer emulation of image atomics; return the source with 64-bit image atomics made native (wide_atomics)"""
+    if 'tomic' in source and _EMULATED.search(source):   # (both alternatives hold the word; the pattern alone tries every character of the source)
+        raise ValueError('image atomics emulated through a raw pointer; they must be native texture atomics (MSL 3.1)')
+    return wide_atomics(source)

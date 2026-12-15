@@ -1,7 +1,9 @@
-# Kingdom Hearts collection: observed build, see README.md for verification limits.
+# KINGDOM HEARTS - HD 1.5+2.5 ReMIX -, the collection launcher. Switch v0 (1.0.0), Nintendo SDK 20.5.24, Vulkan.
+# Observed build; see README.md for this fork's verification limits (experimental root profile, game selection not fixed).
 # ---- Identity ----
 title_id	010090C022978000
 program_id	010090C022978000
+programs	1=010090C022978001 2=010090C022978002 3=010090C022978003 4=010090C022978004 5=010090C022978005
 
 # ---- App ----
 name	KINGDOM HEARTS - HD 1.5+2.5 ReMIX -
@@ -14,13 +16,13 @@ package	v0
 shader_versions	v0
 
 # ---- Files ----
-# not loaded, main takes nothing from them the host does not supply: subsdk0 (NintendoSDK_Vulkan)
+# not loaded, main takes nothing from them the host does not supply: subsdk0 (NintendoSDK_Vulkan). The host supplies Vulkan; subsdk1 is NintendoSDK_movie.
 modules	main subsdk1 sdk
 romfs_marker	Mare.pkg
 zip_store	.mp4:.pkg:.metallib
 
 # ---- Memory ----
-# main sets a heap of at most the pool − 64 MB: a 3328 MB heap region
+# main sets a heap of at most the pool − 64 MB: a 3328 MB heap region. Heap bounds follow the pool and the main NSO footprint. The NPDM has no system resource.
 mem_reserve	0x100000000
 mem_alias	0x10000000
 mem_stack	0x10000000
@@ -28,6 +30,4 @@ app_pool	0xCD500000
 # the NPDM declares 0 MB of system resource: IsVirtualAddressMemoryEnabled is false, as on Horizon (Big Brain Academy: Brain vs. Brain sets a heap only then)
 sys_resource	0x0
 
-# ---- Shader split ----
-shader_groups	/Switch/=switch
-shader_note	KINGDOM HEARTS - HD 1.5+2.5 ReMIX - shaders (provisional profile)
+shader_note	Vulkan shaders go through vk_shaders.py (provisional profile: this root/launcher profile is unverified past the launcher screen)

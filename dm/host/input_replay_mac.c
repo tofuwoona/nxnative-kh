@@ -44,7 +44,7 @@ done:
     free(path); atomic_store(&replay_running,0); return NULL;
 }
 int dm_input_replay_mac_start(const char *path) {
-#if DM_GAME_PROGRAM_ID == 0x010090C022978003ull
+    if (DM_GAME_PROGRAM_ID != 0x010090C022978003ull) return -1;
     const char *save=getenv("DM_SAVE"), *confirm=getenv("DM_KH_REPLAY_CONFIRM_SAVE");
     if (!path || !*path || !save || save[0]!='/' || !confirm || strcmp(save,confirm) || !getenv("DM_KH_REPLAY_ALLOW") || strcmp(getenv("DM_KH_REPLAY_ALLOW"),"1")) return -1;
     FILE *f=fopen(path,"r"); if (!f) return -1; fclose(f);
@@ -52,7 +52,4 @@ int dm_input_replay_mac_start(const char *path) {
     char *copy=strdup(path); pthread_t t;
     if (!copy || pthread_create(&t,NULL,replay_main,copy)) { free(copy); atomic_store(&replay_running,0); return -1; }
     pthread_detach(t); LOG("[input-replay] started %s (Mac only; isolated DM_SAVE=%s)",path,getenv("DM_SAVE")); return 1;
-#else
-    (void)path; return -1;
-#endif
 }

@@ -20,9 +20,9 @@ spec.loader.exec_module(settings)
 
 class LauncherRenderPreferences(unittest.TestCase):
     def test_real_model_preserves_explicit_values_and_ignores_removed_saved_key(self):
-        source = (ROOT / 'dm/ios/Sources/Launcher.swift').read_text()
-        structs = source[source.index('private struct Setting:'):source.index('private func info(')]
-        model = source[source.index('private final class LauncherModel:'):source.index('private struct SettingRow:')]
+        source = (ROOT / 'dm/ios/Sources/LauncherSettings.swift').read_text()
+        structs = source[source.index('struct Setting:'):source.index('final class LauncherModel:')]
+        model = source[source.index('final class LauncherModel:'):]
         model = model.replace(': ObservableObject', '').replace('@Published ', '')
         model = '\n'.join(line for line in model.splitlines() if 'func binding(' not in line)
         test = r'''
@@ -37,17 +37,17 @@ for saved in [nil, "0", "1"] as [String?] {
     if let value = saved { defaults.set(value, forKey: "launcher." + key) }
     defaults.set("1", forKey: "launcher." + legacy)
     unsetenv(legacy); unsetenv(key); unsetenv("DM_ENV_FILE_KEYS")
-    let model = LauncherModel(file.settings)
+    let model = LauncherModel(file.settings, defaults: defaults)
     assert(model.values[key] == (saved ?? "1"))
     model.apply()
     assert(String(cString: getenv(key)!) == (saved ?? "1"))
-    assert(defaults.string(forKey: "launcher." + key) == (saved ?? "1"))
+    assert(defaults.string(forKey: "launcher." + key) == (saved == "0" ? "0" : nil))
     assert(getenv(legacy) == nil, "removed saved option must not become an env override")
 }
 for value in ["0", "1"] {
     defaults.set(value == "0" ? "1" : "0", forKey: "launcher." + key)
     setenv("DM_ENV_FILE_KEYS", key, 1); setenv(key, value, 1)
-    let model = LauncherModel(file.settings)
+    let model = LauncherModel(file.settings, defaults: defaults)
     assert(model.values[key] == value)
     model.apply()
     assert(String(cString: getenv(key)!) == value)
