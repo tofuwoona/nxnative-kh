@@ -41,6 +41,10 @@ The separate continuous-diagnostics template is **explicit opt-in only**. It ena
 
 ## Requirements and building
 
+- **Mac:** Apple silicon, macOS 26.6 or later; Xcode 27.0 or later (27.2 recommended/tested).
+- **iPhone:** A17 Pro chip or later, with iOS 26 or later.
+- **iPad:** M1 chip or later, with iPadOS 26 or later. KH iPad compatibility remains unverified.
+
 The current iOS path uses **iOS 26+, Metal 4 and BC-compressed textures**. Upstream's hardware baseline is A17 Pro–class iPhones or later and M1–class iPads or later, but this is **not** a guarantee for every such device, OS or SDK; the iPad issue above remains open. Building requires a Mac with [Xcode](https://developer.apple.com/download/all/?q=Xcode%2027.2) 27.2 (or the side-by-side `Xcode-27.2.app`) and the build tools in the linked guide. Older Apple hardware is not a validated fallback.
 
 See [Kingdom Hearts build and source boundaries](docs/KINGDOM_HEARTS.md) for program IDs, source-verified profile queries, prerequisites and the packaging entry point. **Direct KH builds still require separately staged program modules, shared data and shader libraries.** The inherited one-command collection builder does not automatically produce the tested direct apps. No clean-checkout, end-to-end direct build is claimed here.
