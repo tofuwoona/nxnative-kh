@@ -41,9 +41,17 @@ The separate continuous-diagnostics template is **explicit opt-in only**. It ena
 
 ## Requirements and building
 
-The current iOS path uses **iOS 26+, Metal 4 and BC-compressed textures**. Upstream's hardware baseline is A17 Pro–class iPhones or later and M1–class iPads or later, but this is **not** a guarantee for every such device, OS or SDK; the iPad issue above remains open. Development also requires a Mac with the appropriate Xcode SDK and build tools. Older Apple hardware is not a validated fallback.
+The current iOS path uses **iOS 26+, Metal 4 and BC-compressed textures**. Upstream's hardware baseline is A17 Pro–class iPhones or later and M1–class iPads or later, but this is **not** a guarantee for every such device, OS or SDK; the iPad issue above remains open. Building requires a Mac with [Xcode](https://developer.apple.com/download/all/?q=Xcode%2027.2) 27.2 (or the side-by-side `Xcode-27.2.app`) and the build tools in the linked guide. Older Apple hardware is not a validated fallback.
 
 See [Kingdom Hearts build and source boundaries](docs/KINGDOM_HEARTS.md) for program IDs, source-verified profile queries, prerequisites and the packaging entry point. **Direct KH builds still require separately staged program modules, shared data and shader libraries.** The inherited one-command collection builder does not automatically produce the tested direct apps. No clean-checkout, end-to-end direct build is claimed here.
+
+## How to play
+
+See [controls, saves and reinstall precautions](docs/playing.md). Those are upstream instructions; test each behavior on the direct KH app before treating it as confirmed here. Back up and close the existing app before replacing a build.
+
+## Community front ends
+
+The [upstream directory of community front ends](https://github.com/seedds/nxnative#community-front-ends) is reference material. None is validated as a KH1/KH2 build or save-migration path in this fork.
 
 ## Source-only and legal boundaries
 

@@ -35,6 +35,8 @@ static void decode(int type, int format, const uint8_t *packet, int size) {
 // The frame step's movie signal (dm_movie_hz): the rate of the video pictures handed out in the last MD_PLAYING_NS, from their times; audio outputs do not count
 static uint64_t test_now = 1000000000ull;
 uint64_t now_ns(void) { return test_now; }
+// No host event table in the VPx fixture; use the movie guest-event fallback.
+int hle_signal_bound_system_event(void *g) { (void)g; return 0; }
 __thread _Atomic int dm_host_work;   // hle_thread.c
 void dm_host_lock(pthread_mutex_t *m) { pthread_mutex_lock(m); }
 void *dm_guest_thread_spawn(void (*fn)(void *), void *arg, int prio, size_t stack_size) { (void)fn; (void)arg; (void)prio; (void)stack_size; return NULL; }

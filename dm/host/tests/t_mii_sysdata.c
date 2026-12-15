@@ -14,6 +14,8 @@ int dm_guest_as_contains(uintptr_t a) { (void)a; return 0; }
 void *guest_sym(const char *name) { (void)name; return NULL; }
 int dm_game_imports(const char *prefix) { (void)prefix; return 0; }
 void dm_thread_service_request(void) {}
+// No HID front end in this filesystem-only fixture; leave save timing unset.
+uint64_t dm_input_last_event_ns(void) { return 0; }
 void dm_applet_enter(const char *name) { (void)name; }   // the Mii editor (hle_mii.c), not used here
 void dm_applet_leave(void) {}
 static int checks, fails;

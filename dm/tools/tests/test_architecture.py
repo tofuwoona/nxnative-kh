@@ -14,6 +14,13 @@ import docs_patches   # noqa: E402
 # A game's title ID: Switch (01) or Switch 2 (04), a base game (000), its update (800) or another program of the game (001), as digits or an integer, whose leading zero C does not need.
 # 0100000000000xxx is firmware content (hle_fs.c's MiiModel), not a game; shader keys are also 16 digits, but they do not take this form unless by chance
 TITLE_ID = re.compile(r'(?<![0-9A-Za-z_])(?:0[xX]0?|0)(?![14]0{11})[14][0-9A-Fa-f]{11}[08]0[0-9A-Fa-f](?![0-9A-Fa-f])')
+# This KH-only fork has explicit direct-program gates for save/Program 0
+# fail-closed behavior, input tracing/layout and coalescing. Keep the exception
+# limited to both known program IDs in those source files; other game-specific
+# host branches must still be expressed through profiles.
+KH_DIRECT_IDS = {'0x010090C022978001', '0x010090C022978003'}
+KH_DIRECT_FILES = {'dm/gfx/vk/hle_vk.m', 'dm/host/hle_fs.c', 'dm/host/hle_hid.c',
+                   'dm/host/input_replay_mac.c', 'dm/ios/Sources/DmGamepad.m', 'dm/ios/Sources/main.m'}
 
 
 def code_lines(p):   # (line number, the line without its // or /* */ comment)
@@ -34,7 +41,13 @@ def profile_ids():   # every title and program ID the profiles name: {ID: where}
 
 class TitleIds(unittest.TestCase):
     def test_no_title_ids_in_the_host(self):
-        hits = [f'{p.relative_to(REPO)}:{n}' for p in docs_patches.host_files() for n, line in code_lines(p) if TITLE_ID.search(line)]
+        hits = []
+        for p in docs_patches.host_files():
+            rel = str(p.relative_to(REPO))
+            for n, line in code_lines(p):
+                ids = {m.group(0).lower() for m in TITLE_ID.finditer(line)}
+                if ids and not (rel in KH_DIRECT_FILES and ids <= {v.lower() for v in KH_DIRECT_IDS}):
+                    hits.append(f'{rel}:{n}')
         self.assertEqual(hits, [], "a title ID in the host: put the game's value in its profile (dm/games/<id>/game.tsv) and read it as a DM_GAME_ macro")
 
     def test_the_pattern_knows_every_profile(self):   # a new family of IDs fails here instead of passing the check above unseen

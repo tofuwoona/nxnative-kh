@@ -194,15 +194,23 @@ class BootDefaultsTests(unittest.TestCase):
         # Keep the real ordinary-log setup, env parser and entire diagnostic
         # activation block. Supply only Documents/bundle roots; do not run UIKit
         # or the rest of game startup. Record thread requests without spawning it.
-        block = source[source.index('    // Log: the host only writes'):source.index('    if (getenv("DM_METAL_HUD")')]
+        switches = source[source.index('static bool boot_switches('):source.index('static NSString *program_env(void);')]
+        block = source[source.index('    // Log: the host only writes'):source.index('    // Game language (nn::oe::GetDesiredLanguage')]
         harness = '''#import <Foundation/Foundation.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <assert.h>
+#include <unistd.h>
+extern char **environ;
 typedef struct { char *active, *previous; } diag_log_paths;
 static int threads, owners;
+static char g_boot_message[320];
+static bool g_hud_enabled_from_saved_choice;
+static void front_hud_env(void) {}
+static void dm_session_events_init(const char *p, void *unused, int on) { (void)p; (void)unused; (void)on; }
+static void dm_session_events_end_boot_failed(void) {}
 static void *diag_log_rotate_thread(void *arg) { return arg; }
 static void dm_log_rotate_assert_sole_owner(int fd) { assert(fd == fileno(stderr)); ++owners; }
 static int record_thread(pthread_t *thread, const pthread_attr_t *attr, void *(*fn)(void *), void *arg) {
@@ -216,6 +224,7 @@ static int record_thread(pthread_t *thread, const pthread_attr_t *attr, void *(*
 static int record_detach(pthread_t thread) { (void)thread; return 0; }
 #define pthread_create record_thread
 #define pthread_detach record_detach
+''' + switches + '''
 int main(int argc, char **argv) {
     if (argc != 6) return 2;
     @autoreleasepool {

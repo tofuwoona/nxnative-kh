@@ -13,6 +13,8 @@ static OSStatus synthetic_decode(VTDecompressionSessionRef, CMSampleBufferRef, V
 #include <assert.h>
 
 uint64_t now_ns(void) { return 1; }
+// Synthetic guest events have no host binding; exercise movie's guest fallback.
+int hle_signal_bound_system_event(void *g) { (void)g; return 0; }
 __thread _Atomic int dm_host_work;   // hle_thread.c
 // Pause only the test acquisition at its deferred-event lock, after it released
 // the decoder queue lock, to order a concurrent Flush / Stop without sleeps.
