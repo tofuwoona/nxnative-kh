@@ -462,7 +462,7 @@ Run `python3 dm/tools/docs_games.py` after changing `fps_target`, `fps_max`, `pr
 | [Re:ZERO -Starting Life in Another World- The Prophecy of the Throne](0100D800117F4000/README.md) | `0100D800117F4000` | 1.0.2 | 9.5.0 | The Forge renderer | Vulkan | — |
 | [Red Dead Redemption](01007820196A6000/README.md) | `01007820196A6000` | 1.0.7 | 15.3.2 | Rockstar's RAGE (Double Eleven port) | NVN | [60 fps target](01007820196A6000/README.md#frame-rate) |
 | [Red Dead Redemption: Nintendo Switch 2 Edition](040000B0196AA000/README.md) | `040000B0196AA000` | v458752 (Mac) | 20.5.17 (Ounce) | Rockstar's RAGE | NVN2 | — |
-| [Resident Evil](010050F00BC1A000/README.md) | `010050F00BC1A000` | 1.0.0 (base) | 5.4.0 | Capcom's MT Framework | NVN | — |
+| [Resident Evil](010050F00BC1A000/README.md) | `010050F00BC1A000` | 1.0.0 (base) | 5.4.0 | Capcom's MT Framework | NVN | [60 fps target](010050F00BC1A000/README.md#frame-rate) |
 | [Resident Evil 4](0400569027BF4000/README.md) | `0400569027BF4000` | v131072 (Switch 2) | 21.4.3 (Ounce) | RE Engine, Havok, Wwise | NVN2 | — |
 | [Resident Evil 7 Biohazard Gold Edition](0400101024F7A000/README.md) | `0400101024F7A000` | v0 (NUP, Mac opening tested) | 20.5.15 (Ounce) | RE Engine, Havok, Wwise | NVN2 | — |
 | [Resident Evil Requiem](0400A58024718000/README.md) | `0400A58024718000` | v0 (NUP, Mac opening tested) | 20.5.15 (Ounce) | RE Engine, Havok, Wwise | NVN2 | — |
@@ -618,6 +618,7 @@ Run `python3 dm/tools/docs_games.py` after changing `fps_target`, `fps_max`, `pr
 | [Tomodachi Life: Living the Dream](010051F0207B2000/README.md) | `010051F0207B2000` | 1.0.2 | 20.5.3 | Nintendo EPD (sead / agl / gsys, NintendoWare) | NVN | [60 fps target](010051F0207B2000/README.md#frame-rate) |
 | [Tony Hawk's Pro Skater 1 + 2](0100CC00102B4000/README.md) | `0100CC00102B4000` | 1.0.3 (Mac tutorial verified) | 11.4.0 | Unreal Engine 4.24, Wwise, Bink | NVN | [60 fps target](0100CC00102B4000/README.md#frame-rate) |
 | [Tony Hawk's Pro Skater 3 + 4](01000AD01F94A000/README.md) | `01000AD01F94A000` | 1.07 (Mac tested) | 18.3.2 | Unreal Engine 4.27.2, Wwise, Bink | NVN | [60 fps target](01000AD01F94A000/README.md#frame-rate) |
+| [Touhou Danmaku Kagura Phantasia Lost](010082301EC24000/README.md) | `010082301EC24000` | 1.18.1 (Mac opening verified) | 21.4.0 | Unity 6000.0.68f1 IL2CPP, CRIWARE, FMOD | NVN | — |
 | [Touhou Mystia's Izakaya](01000BA01D500000/README.md) | `01000BA01D500000` | 1.0.2 (Mac opening verified) | 16.2.4 | Unity 2021.3.28f1 IL2CPP, FMOD | NVN | — |
 | [TowerFall](0100A1C00359C000/README.md) | `0100A1C00359C000` | 1.4.1.6 (Mac tested) | 7.3.2 | MonoGame, XACT | NVN | 60 fps target, [120 fps option](0100A1C00359C000/README.md#frame-rate) |
 | [Trails in the Sky 1st Chapter](01002C9022770000/README.md) | `01002C9022770000` | 1.0.6 | 19.3.13 | Nihon Falcom's SORA engine | NVN | — |

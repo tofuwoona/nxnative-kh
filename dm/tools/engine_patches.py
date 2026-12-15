@@ -3,11 +3,12 @@
 # sdk_patches.py's MATCH_CUTS (and engine-wide MATCH_STUBS): with a plain line (no red) where nothing matches, as most games ship other engines. A game's own
 # patches.py holds what only that game needs; sdk_patches.py holds Nintendo's SDK. Profiles can also import a shared rule to opt in.
 
+import bisect
 import struct
 
 import nso_asm
 from loader_census import adrp, got_values, ldr64
-from monolith_fps import REVIEWED as monolith_intervals
+from monolith_fps import locate_interval_setter
 from nso_match import Function, MatchError
 
 
@@ -195,6 +196,111 @@ sonic_forces_render_binding = [{
 }]
 
 
+def _locate_lunar_control_buffer(module):
+    """Locate LUNAR's NVN command-buffer recording cursor and verify cur2's dedicated 1 MiB allocation."""
+    from nso_match import _signed
+
+    img = module.image
+    words = memoryview(img[:min(module.text_end, len(img)) // 4 * 4]).cast('I')
+
+    def adrp_tgt(pc, w):
+        return (pc & ~0xfff) + (_signed(((w >> 5) & 0x7ffff) << 2 | ((w >> 29) & 3), 21) << 12)
+
+    rec_hits = []
+    block1_tail = (0x52808002, 0xf9400109, 0x8b090009, 0xaa1403e0, 0xd1000529, 0x8a0a0121, 0xf9000101)
+    for start, end in module.functions.items():
+        if end - start < 0x180:
+            continue
+        si, ei = start // 4, end // 4
+        for idx in range(si, ei - 24):
+            # Buffer 1: mov w3, #0x100000 ... adrp x8, p1; neg x10, x0; ldr x8, [x8, #imm1]; mov w2, #0x400 ... str x1, [x8]
+            if words[idx] != 0x52a00203:
+                continue
+            for j in range(idx + 6, min(idx + 18, ei - 10)):
+                w_a, w_n, w_l1 = words[j], words[j + 1], words[j + 2]
+                if ((w_a & 0x9f00001f) != 0x90000008 or w_n != 0xcb0003ea
+                        or (w_l1 & 0xffc003ff) != 0xf9400108
+                        or tuple(words[j + 3:j + 10]) != block1_tail):
+                    continue
+                p1 = adrp_tgt(j * 4, w_a)
+                imm1 = ((w_l1 >> 10) & 0xfff) * 8
+                # Buffer 2 follows with its own 1 MiB slice and 1 KiB AddControlMemory reservation.
+                for k in range(j + 12, min(j + 30, ei - 14)):
+                    if words[k] != 0x52a00203:
+                        continue
+                    for m in range(k + 6, min(k + 18, ei - 5)):
+                        wa2, wn2, wl2, wm2 = words[m], words[m + 1], words[m + 2], words[m + 3]
+                        if ((wa2 & 0x9f00001f) != 0x90000008 or wn2 != 0xcb0003ea
+                                or (wl2 & 0xffc003ff) != 0xf9400108 or wm2 != 0x52808002):
+                            continue
+                        p2 = adrp_tgt(m * 4, wa2)
+                        imm2 = ((wl2 >> 10) & 0xfff) * 8
+                        cur1 = p1 + imm1
+                        cur2 = p2 + imm2
+                        if p1 == p2 and cur1 != cur2:
+                            rec_hits.append((start, j * 4 + 8, (j + 9) * 4, w_l1, m * 4 + 8, cur2, imm2))
+    if len(rec_hits) != 1:
+        raise MatchError(f'expected 1 LUNAR control-buffer recording site, found {len(rec_hits)}')
+    rec_fn, ldr_off, str_off, old_ldr_w, ldr2_off, cur2, imm2 = rec_hits[0]
+
+    # Verify cur2 is referenced solely by: initializer (writes NULL), 1 MiB allocator (writes 0x100000 alloc), and rec_fn[ldr2_off].
+    cur2_page, cur2_off = cur2 & ~0xfff, cur2 & 0xfff
+    by_fn = {}
+    for s, e in module.functions.items():
+        regs = {}
+        for p in range(s, e, 4):
+            w = words[p // 4]
+            if (w & 0x9f000000) == 0x90000000:
+                regs[w & 31] = adrp_tgt(p, w)
+            elif (w & 0xffc00000) == 0xf9400000:
+                rn = (w >> 5) & 31
+                if rn in regs and regs[rn] == cur2_page and ((w >> 10) & 0xfff) * 8 == cur2_off:
+                    by_fn.setdefault(s, []).append((p, w & 31))
+    if len(by_fn) != 3 or rec_fn not in by_fn:
+        raise MatchError(f'cur2 at {cur2:#x} has unexpected user functions: {[hex(x) for x in sorted(by_fn)]}')
+    if [p for p, _ in by_fn[rec_fn]] != [ldr2_off]:
+        raise MatchError(f'unexpected cur2 access inside recording function {rec_fn:#x}')
+
+    has_init = has_alloc = False
+    for fn, accs in by_fn.items():
+        if fn == rec_fn:
+            continue
+        p_load, r_cur = accs[-1]
+        fn_end = module.functions[fn]
+        slice_words = words[p_load // 4:min(p_load + 0x20, fn_end) // 4]
+        if any(w == (0xf900001f | (r_cur << 5)) for w in slice_words):
+            has_init = True
+        if any(w == (0xf9000000 | (r_cur << 5)) for w in slice_words):
+            back = words[max(fn, p_load - 0x40) // 4:p_load // 4]
+            if any(back[idx] == 0x52a00200 and (back[idx + 1] & 0xfc000000) == 0x94000000 for idx in range(len(back) - 1)):
+                has_alloc = True
+    if not (has_init and has_alloc):
+        raise MatchError(f'failed cur2 1 MiB allocation/reset proof (init={has_init}, alloc={has_alloc})')
+
+    new_ldr_w = (old_ldr_w & 0xffc003ff) | ((imm2 // 8) << 10)
+    return rec_fn, [
+        (ldr_off - rec_fn, struct.pack('<I', old_ldr_w).hex(), struct.pack('<I', new_ldr_w).hex(),
+         'load the control-only cursor instead of the state cursor'),
+        (str_off - rec_fn, '010100f9', '21001091',
+         'add x1, x1, #0x400 instead of storing back the aligned cursor'),
+    ]
+
+
+lunar_control_buffer_cursor = {
+    'name': 'separate NVN control memory from persistent blend states',
+    'locate': _locate_lunar_control_buffer,
+}
+
+lunar_control_buffer_cursor_binding = [{
+    'what': lunar_control_buffer_cursor['name'],
+    'now': 'game',
+    'goal': 'game',
+    'purpose': 'rendering',
+    'checked': '1.0.0 and 1.0.3 control-buffer allocator, initializer, and recording functions verified across both LUNAR 1 (0100DCD01E9EE001) and LUNAR 2 (0100DCD01E9EE002)',
+    'why': 'both command buffers shared one cursor; the structural locator verifies the second cursor’s dedicated 1 MiB allocation and exclusive use before switching the first cursor load to it',
+}]
+
+
 # Both METAL GEAR SOLID: Peace Walker - Master Collection Version Program 1 profiles (Western 010099801C4FA001 and Japanese 0100C6F01C4F8001)
 # import this rule through their MATCH_STUBS.
 #
@@ -299,8 +405,9 @@ def _bf2_camera_step(ctx):
         return
     interval = ctx.address(setter)  # GOT slot for the live interval
     assert interval % 8 == 0
-    angular_step = ctx.base + 0x8b4
-    ctx.site(angular_step, '2909201e')  # fmul s9, s9, s0
+    f = ctx.found
+    angular_step = ctx.base + f['step_delta']
+    ctx.site(angular_step, f['orig'])  # fmul s9, s9, s0
 
     # The camera still uses a 1/30 s step after applying its stick curve and gain.
     # x9, s2 and the condition flags are dead here. x8 must keep its page.
@@ -319,30 +426,63 @@ def _bf2_camera_step(ctx):
     ctx.fps_ready = True
 
 
-_bf2_interval_setter = next(impl.setter for impl in monolith_intervals if impl.name == 'Monolith 2')
+def _locate_bf2_camera_step(module):
+    """Locate BF2's player camera orbit routine and Monolith interval setter structurally."""
+    img, text_end = module.image, module.text_end
+    starts = sorted(module.functions)
+    ends = [module.functions[s] for s in starts]
+    words = memoryview(img)[:text_end // 4 * 4].cast('I')
+
+    def fn_of(addr):
+        i = bisect.bisect_right(starts, addr) - 1
+        if i >= 0 and starts[i] <= addr < ends[i]:
+            return starts[i], ends[i]
+        return None
+
+    hits = []
+    pos = img.find(struct.pack('<2I', 0x528a5c09, 0xbc696900), 0, text_end)
+    while pos >= 0:
+        if pos % 4 == 0 and pos + 40 <= text_end:
+            w = struct.unpack_from('<10I', img, pos)
+            if (w[5] == 0x1e200929 and w[6] == 0xbd40ba60 and w[7] == 0x1e202900
+                    and w[8] == 0xbd00be60 and w[9] == 0x1e212000 and (fn := fn_of(pos))):
+                hits.append((fn[0], pos + 20))
+        pos = img.find(struct.pack('<2I', 0x528a5c09, 0xbc696900), pos + 1, text_end)
+    if len(hits) != 1:
+        raise MatchError(f'expected 1 BF2 camera orbit step, found {len(hits)}')
+    orbit_s, step_at = hits[0]
+
+    callers = set()
+    for i, w in enumerate(words):
+        if (w & 0xfc000000) == 0x94000000:
+            imm = w & 0x3ffffff
+            if imm & (1 << 25):
+                imm -= 1 << 26
+            if (i * 4) + (imm << 2) == orbit_s and (cfn := fn_of(i * 4)):
+                callers.add(cfn[0])
+    if len(callers) != 1:
+        raise MatchError(f'expected 1 direct caller of BF2 camera orbit, found {len(callers)}')
+
+    setter_s = locate_interval_setter(module)
+    return orbit_s, {'step_delta': step_at - orbit_s, 'orig': '2909201e'}, {'Monolith interval setter': setter_s}
+
 
 # The orbit routine has one direct caller in each reviewed build. The camera is BF2 game code,
 # so the Xenoblade Chronicles 2 and standalone Torna profiles opt in to this rule.
 bf2_camera_step = {
-    'name': 'player camera angular step follows the native interval', 'size': 0xa34,
-    'fingerprints': ['04a145b5853efe2040c4dcb9fb5c741ea10f6d10fbcbd398867e4c9568a8702e',
-                     'b47e67d45060ecbebb27a7153f59fcb0da35cca81684a7c0a0e8eb215447bd14',
-                     '758916545f0c04b13cc101de759bc20ef19bc5421a5475bbf7c5db34e107b001',
-                     '9717027db79c45a8bec9e2e7c9d7238bef4c7a70c76783df00c1339ec56a368f'],
-    'stub': _bf2_camera_step, 'fps_required': True,
-    'called_by': {'size': 0x984, 'call': 0x1b8,
-                  'fingerprints': ['e5a39964238bf0f62bac60f46fd528b2cd23df00d4b38e066da1a1aa2fcdd5b5',
-                                   '1c973ce2414271e2f8653713ca148fc801eea8337704259aa95c45540b98ce99',
-                                   'bb539f22f8095c1dbdf9f8f3a31627cd808abffe0a1043520307b1ae94467705',
-                                   '2f3f27cca5de3f79f0f863293700570ede9ff55fca500f8fa86a0c2147157330']},
-    'others': {'Monolith interval setter': {'size': _bf2_interval_setter.size,
-                                           'fingerprints': [_bf2_interval_setter.fingerprint]}},
+    'name': 'player camera angular step follows the native interval',
+    'anchor': 'BF2 camera orbit gain + single caller + Monolith interval setter',
+    'locate': _locate_bf2_camera_step,
+    'others': ('Monolith interval setter',),
+    'stub': _bf2_camera_step,
+    'fps_required': True,
+    'reviewed': [{'step_delta': 0x8b4, 'orig': '2909201e'}],
 }
 bf2_camera_binding = [
     {'what': 'player camera angular step follows the native interval', 'now': 'game', 'goal': 'game',
      'purpose': 'frame rate',
      'why': 'The BF2 player camera adds its stick turn once per update using a fixed 1/30 s step. Halve yaw and pitch at a one-vsync interval.',
-     'checked': 'unique camera call, angular updates and interval setter checked in Xenoblade Chronicles 2 1.0.0/2.1.0 and Torna 1.0.0/2.0.1'},
+     'checked': 'structural locator verified against Xenoblade Chronicles 2 1.0.0/2.1.0 and Torna 1.0.0/2.0.1'},
 ]
 
 
@@ -996,6 +1136,109 @@ def locate_monolith_region_lock_s2(module):
     ]
 
 
+def locate_unity_2018_threaded_stream_buffer(module):
+    """Locate Unity 2018 ThreadedStreamBuffer's four handshake functions structurally across Unity 2018.3/2018.4 variants."""
+    img, text_end = module.image, module.text_end
+    starts = sorted(module.functions)
+    ends = [module.functions[s] for s in starts]
+
+    def fn_of(addr):
+        i = bisect.bisect_right(starts, addr) - 1
+        if i >= 0 and starts[i] <= addr < ends[i]:
+            return starts[i], ends[i]
+        return None
+
+    def scan_words(pat_words):
+        pat = struct.pack('<' + 'I' * len(pat_words), *pat_words)
+        hits, pos = [], img.find(pat, 0, text_end)
+        while pos >= 0:
+            if pos % 4 == 0:
+                hits.append(pos)
+            pos = img.find(pat, pos + 1, text_end)
+        return hits
+
+    # 1. reader going to sleep: spin 999 iterations, then stlr "reader sleeping" (+0x118) + ldr write_pos (+0x80).
+    fn1_hits = scan_words((0x91046268, 0x889ffd19, 0x91020268, 0xb9400108))
+    fn1_fn = fn_of(fn1_hits[0]) if len(fn1_hits) == 1 else None
+    if fn1_fn is None:
+        raise MatchError(f'expected 1 Unity 2018 ThreadedStreamBuffer reader sleep site, found {len(fn1_hits)}')
+    fn1_s, _ = fn1_fn
+    fn1_at = fn1_hits[0] + 12
+    if not any((struct.unpack_from('<I', img, q)[0] & 0xfffffc1f) == 0x710f9c1f
+               for q in range(max(fn1_s, fn1_hits[0] - 0x40), fn1_hits[0], 4)):
+        raise MatchError('ThreadedStreamBuffer reader sleep missing spin limit check')
+
+    # 2. reader: two inline (+0xd8) checks + one tail (stack slot [sp, #0x18]) check after stlr read_pos (+0x40).
+    fn2_by_fn = {}
+    for p in scan_words((0x91010269, 0x889ffd28, 0x91036268, 0xb9400108)):
+        fn = fn_of(p)
+        if fn is not None:
+            fn2_by_fn.setdefault(fn, []).append(p + 12)
+    fn2_cands = []
+    for (s2, e2), pair_sites in fn2_by_fn.items():
+        if len(pair_sites) != 2:
+            continue
+        tail_sites = [
+            q + 20 for q in range(s2, e2 - 24, 4)
+            if struct.unpack_from('<3I', img, q) == (0x91010269, 0x889ffd28, 0x7100069f)
+            and (struct.unpack_from('<I', img, q + 12)[0] & 0xff00001f) == 0x54000000
+            and struct.unpack_from('<2I', img, q + 16) == (0xf9400fe8, 0xb9400108)
+            and (struct.unpack_from('<I', img, q + 24)[0] & 0xff00001f) == 0x34000008
+        ]
+        if len(tail_sites) == 1:
+            fn2_cands.append((s2, pair_sites + tail_sites))
+    if len(fn2_cands) != 1:
+        raise MatchError(f'expected 1 Unity 2018 ThreadedStreamBuffer reader, found {len(fn2_cands)}')
+    fn2_s, fn2_sites = fn2_cands[0]
+
+    # 3. writer: two inline (+0x118) checks + one tail (stack slot [sp, #0x10]) check after stlr write_pos (+0x80).
+    fn3_by_fn = {}
+    for p in scan_words((0x91020269, 0x889ffd28, 0x91046268, 0xb9400108)):
+        fn = fn_of(p)
+        if fn is not None:
+            fn3_by_fn.setdefault(fn, []).append(p + 12)
+    fn3_cands = []
+    for (s3, e3), pair_sites in fn3_by_fn.items():
+        if len(pair_sites) != 2:
+            continue
+        tail_sites = [
+            q + 20 for q in range(s3, e3 - 24, 4)
+            if struct.unpack_from('<3I', img, q) == (0x91020269, 0x889ffd28, 0x7100069f)
+            and (struct.unpack_from('<I', img, q + 12)[0] & 0xff00001f) == 0x54000000
+            and struct.unpack_from('<2I', img, q + 16) == (0xf9400be8, 0xb9400108)
+            and (struct.unpack_from('<I', img, q + 24)[0] & 0xff00001f) == 0x34000008
+        ]
+        if len(tail_sites) == 1:
+            fn3_cands.append((s3, pair_sites + tail_sites))
+    if len(fn3_cands) != 1:
+        raise MatchError(f'expected 1 Unity 2018 ThreadedStreamBuffer writer, found {len(fn3_cands)}')
+    fn3_s, fn3_sites = fn3_cands[0]
+
+    # 4. writer going to sleep: spin 999 iterations, then stlr "writer sleeping" (+0xd8) + ldr read_pos (+0x40).
+    fn4_hits = scan_words((0x91036289, 0x889ffd39, 0x91010289, 0xb9400129))
+    fn4_fn = fn_of(fn4_hits[0]) if len(fn4_hits) == 1 else None
+    if fn4_fn is None:
+        raise MatchError(f'expected 1 Unity 2018 ThreadedStreamBuffer writer sleep site, found {len(fn4_hits)}')
+    fn4_s, _ = fn4_fn
+    fn4_at = fn4_hits[0] + 12
+    if not any((struct.unpack_from('<I', img, q)[0] & 0xfffffc1f) == 0x710f9c1f
+               for q in range(max(fn4_s, fn4_hits[0] - 0x40), fn4_hits[0], 4)):
+        raise MatchError('ThreadedStreamBuffer writer sleep missing spin limit check')
+
+    return [
+        (fn1_s, [(fn1_at - fn1_s, '080140b9', '08fddf88',
+                  'stream reader going to sleep: ldr w8,[x8] → ldar (write position after the store-release of "reader sleeping")')]),
+        (fn2_s, [(at - fn2_s, '080140b9', '08fddf88',
+                  'stream reader: ldr w8,[x8] → ldar ("writer sleeping" after the store-release of the read position)')
+                 for at in sorted(fn2_sites)]),
+        (fn3_s, [(at - fn3_s, '080140b9', '08fddf88',
+                  'stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)')
+                 for at in sorted(fn3_sites)]),
+        (fn4_s, [(fn4_at - fn4_s, '290140b9', '29fddf88',
+                  'stream writer going to sleep: ldr w9,[x9] → ldar (read position after the store-release of "writer sleeping")')]),
+    ]
+
+
 MATCH_CUTS = {'main': [
     # Unity 2018's ThreadedStreamBuffer, the ring buffer every Unity worker thread is fed through (UnityGfxDeviceWorker, BatchDeleteObjects, ...), wakes a sleeping side with a Dekker
     # handshake on two words. The reader that finds nothing to read sets its "reader sleeping" flag (+0x118) with a store-release and loads the write position (+0x80) again before
@@ -1006,32 +1249,11 @@ MATCH_CUTS = {'main': [
     # the main thread posts a command to UnityGfxDeviceWorker and waits on that command's semaphore while the worker sleeps on its own with the command in the buffer, every other
     # thread then waits on the main thread and the game never presents a frame. Each of those plain loads becomes a load-acquire (ldar), which a store-release before it orders after
     # the store: 14 of 14 runs booted and kept presenting (the game's note). The cause is in the engine's code, which the rewriter changes deliberately.
-    # Checked 2026-11-09: FINAL FANTASY CRYSTAL CHRONICLES Remastered Edition 1.0.3 (Unity 2018.4.2f1, the registered cuts until then; rewritten byte-identical) and 1.0.0 (the
-    # same eight sites 0x25380 earlier, which no cut covered), and Raging Loop 1.0.0 (Unity 2018.3.10f1): the same four functions, instruction for instruction; the fourth calls a log
-    # helper of another body in the other two builds, hence its three fingerprints.
-    # Checked 2026-11-20: Untitled Goose Game 1.1.2 (Unity 2018.4.1f1): the first three functions match at main+0x182ed20, +0x182f310 and +0x182f650. The fourth
-    # (main+0x182fa50) calls a different log helper and keeps the stlr w25 to +0xd8 and the ldr of +0x40 at +0x168. Unity 2017.4 (Cuphead, AI: THE SOMNIUM FILES) has other code there, not reviewed.
-    # Thronebreaker 1.0.2 (Unity 2018.4.2f1) keeps the same writer-sleep handshake and the plain load at +0x168. Its game note records the ordering test.
-    {'name': 'Unity 2018 ThreadedStreamBuffer: load-acquires after its store-releases', 'functions': [
-        # the reader going to sleep (FINAL FANTASY CRYSTAL CHRONICLES 1.0.3 main+0x1e67930)
-        {'size': 528, 'fingerprints': ['6b48e9a19281a61d041d534127efd9514bcfd37c971463d342ed1ffe3bde0630'], 'cuts': [
-            (0x120, '080140b9', '08fddf88', 'stream reader going to sleep: ldr w8,[x8] → ldar (write position after the store-release of "reader sleeping")')]},
-        # the reader (main+0x1e67f20)
-        {'size': 824, 'fingerprints': ['ee4b0475ad2c62eb78283eaac6b27c094b08fe8542f906fe02ad25c68944204b'], 'cuts': [
-            (0x13c, '080140b9', '08fddf88', 'stream reader: ldr w8,[x8] → ldar ("writer sleeping" after the store-release of the read position)'),
-            (0x234, '080140b9', '08fddf88', 'stream reader: ldr w8,[x8] → ldar ("writer sleeping" after the store-release of the read position)'),
-            (0x2b8, '080140b9', '08fddf88', 'stream reader: ldr w8,[x8] → ldar ("writer sleeping" after the store-release of the read position)')]},
-        # the writer (main+0x1e68260)
-        {'size': 828, 'fingerprints': ['e2c1c6cb95191a9a2a7694e03f0f6304a9b54058d92795c5a25b3e56d7da0a2e'], 'cuts': [
-            (0x148, '080140b9', '08fddf88', 'stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)'),
-            (0x238, '080140b9', '08fddf88', 'stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)'),
-            (0x2bc, '080140b9', '08fddf88', 'stream writer: ldr w8,[x8] → ldar ("reader sleeping" after the store-release of the write position)')]},
-        # the writer going to sleep (main+0x1e68660; Raging Loop's and FINAL FANTASY CRYSTAL CHRONICLES 1.0.0's call a log helper of another body)
-        {'size': 576, 'fingerprints': ['aa8a3dc16b30ea6c510161b632162019a41a95b81a71ccf909d439a08691b1b6', '57a283d159be07dc3178d4158ddecd7c4ebb34e6631a7965111c38c02724b2f2',
-                                     'eb41f41ceeffc7e1428740e81625bc7b8aa12aa6823cf1fd4152e50e752e2d4f', '1ef244e58a3747e8662a00de83267f6eb3add6bdc8bb0f93639f08eada3e74bb',
-                                     'e1bff2e6d23005e70825edfaa2b79abb67f475c3615a6d364cebc76befd49815'], 'cuts': [
-            (0x168, '290140b9', '29fddf88', 'stream writer going to sleep: ldr w9,[x9] → ldar (read position after the store-release of "writer sleeping")')]},
-    ]},
+    # Checked 2026-11-09: FINAL FANTASY CRYSTAL CHRONICLES Remastered Edition 1.0.3 (Unity 2018.4.2f1) and 1.0.0, and Raging Loop 1.0.0 (Unity 2018.3.10f1).
+    # Checked 2026-11-20: Untitled Goose Game 1.1.2 (Unity 2018.4.1f1) and Thronebreaker 1.0.2 (Unity 2018.4.2f1).
+    # Unity 2017.4 (Cuphead, AI: THE SOMNIUM FILES, RS3) and Ori 1.2.1 have other code there, cleanly skipped (MatchError).
+    {'name': 'Unity 2018 ThreadedStreamBuffer: load-acquires after its store-releases',
+     'locate': locate_unity_2018_threaded_stream_buffer},
 
     # REDengine 3 (The Witcher 3: Wild Hunt) reserves a 48 GiB address region in DT_INIT_ARRAY[0] without checking the result, then bumps four sub-ranges sequentially out of it:
     # 8 GiB for the small-block slab allocator (which pre-commits exactly 340 x 1 MiB slabs = 340 MiB once and recycles them), 32 GiB for the main TLSF heap (initial commit
