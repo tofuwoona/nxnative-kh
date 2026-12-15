@@ -44,8 +44,7 @@ DM_GAMES_FIRST=1 \
 GAME=010090C022978003 \
 W="/path/to/kh2-work" \
 PATCHED="/path/to/kh2-program3-patched" \
-ROMFS="/path/to/kh2-staged-romfs" \
-DM_KH_PROGRAM0_ROMFS="/path/to/collection-program0-romfs" \
+ROMFS="/path/to/kh2-stage/romfs.img" \
 MSL_IOS="/path/to/kh2-ios-shaders" \
 DM_ICON="/path/to/your-own-game-icon.png" \
 DM_DISPLAY_NAME="KH2 Direct" \
@@ -59,7 +58,7 @@ Required inputs include:
 
 - `PATCHED`: each profile module's `.patched.bin` and rewriter tables. The [KH1/KH2 guard](../dm/ios/tools/check_kh2_direct_patch.py) compares `main.fixups.tsv`'s build ID with the selected profile and rejects collection-launcher modules. Do not bypass it.
 - `ROMFS`: the staged game files, including `kh2_fifth.pkg`.
-- `DM_KH_PROGRAM0_ROMFS`: the distinct, complete Program 0 RomFS directory, including `Mare.pkg`, `SettingMenu.hed` and `SettingMenu.pkg`. The project stage copies it to `<App>/romfs_program0`; the unsigned IPA packs the same tree. Direct KH1/KH2 boot sets `DM_ROMFS_0` to that bundle path and refuses to start if the three markers are absent. Supplying the selected program's own RomFS in its place is rejected. This is a packaging guard, **not** proof of gameplay on the iPad.
+- The distinct, complete Program 0 packed image must be a regular file at `$(dirname "$ROMFS")/romfs_programs/0.img`, with `Mare.pkg`, `SettingMenu.hed` and `SettingMenu.pkg` inside. The project stage and unsigned IPA copy it to `<App>/romfs_programs/0.img`. Direct KH1/KH2 boot sets `DM_ROMFS_PROGRAMS` to that sibling-image directory and refuses to start if the three markers are absent. Supplying the selected program's own RomFS in its place is rejected. This is a packaging guard, **not** proof of gameplay on the iPad.
 - `MSL_IOS`: the **parent** directory containing `vk/vk_shaders.metallib`, not the `vk` directory itself.
 - Control metadata: a valid `control.nacp` beside the RomFS or at `$W/data/v0/control.nacp`, used for language discovery and app metadata. A missing/truncated file can silently remove language choices; setting a display name is not a replacement for valid language metadata.
 - `DM_ICON`: an existing, locally supplied game icon; direct KH2 packaging refuses a missing icon. Do not add game artwork to Git.
